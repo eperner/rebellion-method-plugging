@@ -1,4 +1,4 @@
-const CACHE_NAME = "res-cement-v1";
+const CACHE_NAME = "res-cement-v2";
 const PRECACHE_URLS = ["/", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
