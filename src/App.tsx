@@ -172,6 +172,7 @@ function App() {
           <button
             key={card.kind}
             className={`calc-card ${activeCalculator === card.kind ? "is-active" : ""}`}
+            aria-pressed={activeCalculator === card.kind}
             onClick={() => setActiveCalculator(card.kind)}
             type="button"
           >
@@ -196,6 +197,7 @@ function App() {
               <button
                 type="button"
                 className="ghost-button"
+                aria-expanded={advancedOpen[activeCalculator]}
                 onClick={() =>
                   setAdvancedOpen((current) => ({
                     ...current,
@@ -710,7 +712,12 @@ function ResultPanel(props: { result?: CalculationResult }) {
 
 function ModeButton(props: { active: boolean; onClick: () => void; children: string }) {
   return (
-    <button type="button" className={`mode-button ${props.active ? "is-active" : ""}`} onClick={props.onClick}>
+    <button
+      type="button"
+      className={`mode-button ${props.active ? "is-active" : ""}`}
+      aria-pressed={props.active}
+      onClick={props.onClick}
+    >
       {props.children}
     </button>
   );
