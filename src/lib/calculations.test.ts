@@ -76,3 +76,33 @@ describe("balanced calculations", () => {
     expect(result.primary[3]?.value).toBe("1292 ft");
   });
 });
+
+describe("open-hole segments", () => {
+  const washedOutHole = {
+    kind: "open-hole" as const,
+    lengthFt: 10000,
+    innerDiameterIn: "" as const,
+    holeDiameterIn: 8,
+    openHoleEfficiencyPercent: 80,
+  };
+
+  it("uses the adjusted diameter to calculate bottoms-up volume in either editor", () => {
+    const draft = { ...defaultDisplacementDraft(), mode: "bottoms-up" as const };
+    const expected = calculateDisplacement({ ...draft, casingInnerDiameterIn: 10 }).primary;
+    expect(calculateDisplacement({ ...draft, casingSegments: [washedOutHole] }).primary).toEqual(expected);
+    expect(calculateDisplacement({
+      ...draft,
+      tubingSegments: [{
+        ...washedOutHole,
+        innerDiameterIn: draft.tubingInnerDiameterIn,
+        outerDiameterIn: draft.tubingOuterDiameterIn,
+      }],
+    }).primary).toEqual(expected);
+  });
+
+  it("uses the adjusted diameter in the open-hole portion of a balanced plug", () => {
+    const draft = { ...defaultBalancedDraft(), parameter: "open-hole-casing" as const };
+    const expected = calculateBalanced({ ...draft, holeDiameterIn: 10 }).primary;
+    expect(calculateBalanced({ ...draft, casingSegments: [washedOutHole] }).primary).toEqual(expected);
+  });
+});

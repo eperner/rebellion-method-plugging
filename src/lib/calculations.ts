@@ -92,19 +92,91 @@ function validateSegmentTotal(
   }
 }
 
+function adjustedHoleDiameter(segment: MixedSegment): number {
+  const diameter = requirePositive(segment.holeDiameterIn ?? "", "Hole size");
+  const efficiency = segment.openHoleEfficiencyPercent ?? 100;
+  if (![50, 60, 70, 80, 90, 100].includes(efficiency)) {
+    throw new CalculationError("Open-hole efficiency must be 50% to 100% in 10% increments.");
+  }
+  return diameter / (efficiency / 100);
+}
+
+function boreIntervals(segments: MixedSegment[]) {
+  let end = 0;
+  return segments.map((segment) => {
+    const start = end;
+    end += requirePositive(segment.lengthFt, "Segment length");
+    return { start, end, segment };
+  });
+}
+
+function resolveEffectiveBore(
+  depthFt: number,
+  casingSegments: MixedSegment[],
+  tubingSegments: MixedSegment[],
+  casingDiameterIn: number | "",
+): Pick<EffectiveStringSet, "boreDiameterIn" | "openHoleDiameterIn"> {
+  const casing = boreIntervals(casingSegments);
+  const tubing = boreIntervals(tubingSegments);
+  const boundaries = [...new Set([
+    0,
+    depthFt,
+    ...casing.map(({ end }) => end),
+    ...tubing.map(({ end }) => end),
+  ])].filter((depth) => depth <= depthFt).sort((left, right) => left - right);
+  let boreDiameterSquaredFeet = 0;
+  let holeDiameterSquaredFeet = 0;
+  let holeLengthFt = 0;
+
+  for (let index = 1; index < boundaries.length; index += 1) {
+    const start = boundaries[index - 1];
+    const length = boundaries[index] - start;
+    const casingSegment = casing.find((interval) => start < interval.end)?.segment;
+    const tubingSegment = tubing.find((interval) => start < interval.end)?.segment;
+    const casingHole = casingSegment?.kind === "open-hole" ? adjustedHoleDiameter(casingSegment) : undefined;
+    const tubingHole = tubingSegment?.kind === "open-hole" ? adjustedHoleDiameter(tubingSegment) : undefined;
+
+    if (casingHole !== undefined && tubingHole !== undefined && Math.abs(casingHole - tubingHole) > 0.0001) {
+      throw new CalculationError("Overlapping open-hole segments must have the same adjusted hole size.");
+    }
+
+    const hole = casingHole ?? tubingHole;
+    const diameter = hole ?? requirePositive(casingSegment?.innerDiameterIn ?? casingDiameterIn, "Casing ID");
+    boreDiameterSquaredFeet += diameter ** 2 * length;
+    if (hole !== undefined) {
+      holeDiameterSquaredFeet += hole ** 2 * length;
+      holeLengthFt += length;
+    }
+  }
+
+  return {
+    boreDiameterIn: Math.sqrt(boreDiameterSquaredFeet / depthFt),
+    openHoleDiameterIn: Math.sqrt(holeDiameterSquaredFeet / holeLengthFt),
+  };
+}
+
 function resolveEffectiveStrings(
   depthFt: number,
   casingSegments: MixedSegment[],
   tubingSegments: MixedSegment[],
+  casingDiameterIn: number | "",
 ): EffectiveStringSet {
   validateSegmentTotal(depthFt, casingSegments, "Casing string");
   validateSegmentTotal(depthFt, tubingSegments, "Tubing string");
 
-  const casingInnerDiameterIn = effectiveDiameterFromSegments(casingSegments, "innerDiameterIn");
+  const hasOpenHole = [...casingSegments, ...tubingSegments].some((segment) => segment.kind === "open-hole");
+  const casingInnerDiameterIn = effectiveDiameterFromSegments(
+    casingSegments.filter((segment) => segment.kind !== "open-hole"),
+    "innerDiameterIn",
+  );
+  const bore = hasOpenHole
+    ? resolveEffectiveBore(depthFt, casingSegments, tubingSegments, casingDiameterIn)
+    : {};
   const tubingInnerDiameterIn = effectiveDiameterFromSegments(tubingSegments, "innerDiameterIn");
   const tubingOuterDiameterIn = effectiveDiameterFromSegments(tubingSegments, "outerDiameterIn");
 
   return {
+    ...bore,
     casingInnerDiameterIn,
     tubing: tubingInnerDiameterIn && tubingOuterDiameterIn
       ? {
@@ -117,10 +189,10 @@ function resolveEffectiveStrings(
 
 export function calculateDisplacement(input: DisplacementDraft): CalculationResult {
   const depthFt = requirePositive(input.depthFt, "Depth");
-  const effective = resolveEffectiveStrings(depthFt, input.casingSegments, input.tubingSegments);
+  const effective = resolveEffectiveStrings(depthFt, input.casingSegments, input.tubingSegments, input.casingInnerDiameterIn);
 
   const casingInnerDiameterIn =
-    effective.casingInnerDiameterIn ?? requirePositive(input.casingInnerDiameterIn, "Casing ID");
+    effective.boreDiameterIn ?? effective.casingInnerDiameterIn ?? requirePositive(input.casingInnerDiameterIn, "Casing ID");
   const tubingInnerDiameterIn =
     effective.tubing?.innerDiameterIn ?? requirePositive(input.tubingInnerDiameterIn, "Tubing ID");
   const tubingOuterDiameterIn =
@@ -155,7 +227,7 @@ export function calculateDisplacement(input: DisplacementDraft): CalculationResu
     ],
     secondary: [
       { label: "Depth", value: withUnit(depthFt, "ft", 0) },
-      { label: "Casing ID", value: withUnit(casingInnerDiameterIn, "in", 3) },
+      { label: effective.boreDiameterIn ? "Effective bore diameter" : "Casing ID", value: withUnit(casingInnerDiameterIn, "in", 3) },
       {
         label: input.mode === "tubing-displacement" ? "Tubing ID" : "Tubing OD",
         value: withUnit(
@@ -180,10 +252,11 @@ export function calculatePlug(input: PlugDraft): CalculationResult {
     bottomInjectionDepthFt,
     input.casingSegments,
     input.tubingSegments,
+    input.casingInnerDiameterIn,
   );
 
   const casingInnerDiameterIn =
-    effective.casingInnerDiameterIn ?? requirePositive(input.casingInnerDiameterIn, "Casing ID");
+    effective.boreDiameterIn ?? effective.casingInnerDiameterIn ?? requirePositive(input.casingInnerDiameterIn, "Casing ID");
   const tubingInnerDiameterIn =
     effective.tubing?.innerDiameterIn ?? requirePositive(input.tubingInnerDiameterIn, "Tubing ID");
   const tubingOuterDiameterIn =
@@ -294,8 +367,9 @@ export function calculatePlug(input: PlugDraft): CalculationResult {
 
 export function calculateBalanced(input: BalancedDraft): CalculationResult {
   const baseDepthFt = requirePositive(input.baseDepthFt, "Base depth");
-  const effective = resolveEffectiveStrings(baseDepthFt, input.casingSegments, input.tubingSegments);
+  const effective = resolveEffectiveStrings(baseDepthFt, input.casingSegments, input.tubingSegments, input.casingInnerDiameterIn);
   const casingInnerDiameterIn =
+    (input.parameter === "casing" ? effective.boreDiameterIn : undefined) ??
     effective.casingInnerDiameterIn ?? requirePositive(input.casingInnerDiameterIn, "Casing ID");
   const tubingInnerDiameterIn =
     effective.tubing?.innerDiameterIn ?? requirePositive(input.tubingInnerDiameterIn, "Tubing ID");
@@ -304,7 +378,7 @@ export function calculateBalanced(input: BalancedDraft): CalculationResult {
 
   const holeDiameterIn = input.parameter === "casing"
     ? undefined
-    : requirePositive(input.holeDiameterIn, "Hole diameter");
+    : effective.openHoleDiameterIn ?? requirePositive(input.holeDiameterIn, "Hole diameter");
   const stubInnerDiameterIn =
     input.parameter === "stub-open-hole" || input.parameter === "stub-open-hole-casing"
       ? requirePositive(input.stubInnerDiameterIn, "Stub diameter")
@@ -415,7 +489,7 @@ export function calculateBalanced(input: BalancedDraft): CalculationResult {
       { label: "Casing ID", value: withUnit(casingInnerDiameterIn, "in", 3) },
       { label: "Tubing ID", value: withUnit(tubingInnerDiameterIn, "in", 3) },
       { label: "Tubing OD", value: withUnit(tubingOuterDiameterIn, "in", 3) },
-      ...(holeDiameterIn ? [{ label: "Hole ID", value: withUnit(holeDiameterIn, "in", 3) }] : []),
+      ...(holeDiameterIn ? [{ label: effective.openHoleDiameterIn ? "Adjusted hole diameter" : "Hole ID", value: withUnit(holeDiameterIn, "in", 3) }] : []),
       ...(stubInnerDiameterIn
         ? [{ label: "Stub ID", value: withUnit(stubInnerDiameterIn, "in", 3) }]
         : []),

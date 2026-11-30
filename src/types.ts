@@ -17,6 +17,9 @@ export interface LookupItem {
 }
 
 export interface MixedSegment {
+  kind?: "pipe" | "open-hole";
+  holeDiameterIn?: number | "";
+  openHoleEfficiencyPercent?: number;
   lengthFt: number | "";
   innerDiameterIn: number | "";
   outerDiameterIn?: number | "";
@@ -29,6 +32,8 @@ export interface EffectiveTubing {
 
 export interface EffectiveStringSet {
   casingInnerDiameterIn?: number;
+  boreDiameterIn?: number;
+  openHoleDiameterIn?: number;
   tubing?: EffectiveTubing;
 }
 

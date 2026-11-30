@@ -572,6 +572,11 @@ function AdvancedStrings(props: {
   );
 }
 
+const openHoleEfficiencyOptions = [50, 60, 70, 80, 90, 100].map((percent) => ({
+  value: String(percent),
+  label: percent === 100 ? "100% (in gauge)" : `${percent}% (washout)`,
+}));
+
 function MixedStringEditor(props: {
   label: string;
   segments: MixedSegment[];
@@ -596,52 +601,74 @@ function MixedStringEditor(props: {
         </button>
       </div>
       {props.segments.length === 0 && <p className="empty-state">No override segments added.</p>}
-      {props.segments.map((segment, index) => (
-        <div className="segment-row" key={`${props.label}-${index}`}>
-          <DecimalField
-            label="Length ft"
-            value={segment.lengthFt}
-            onChange={(value) =>
-              props.onChange(
-                props.segments.map((entry, entryIndex) =>
-                  entryIndex === index ? { ...entry, lengthFt: value } : entry,
-                ),
-              )
-            }
-          />
-          <DecimalField
-            label="Inner diameter in"
-            value={segment.innerDiameterIn}
-            onChange={(value) =>
-              props.onChange(
-                props.segments.map((entry, entryIndex) =>
-                  entryIndex === index ? { ...entry, innerDiameterIn: value } : entry,
-                ),
-              )
-            }
-          />
-          {props.showOuterDiameter && (
-            <DecimalField
-              label="Outer diameter in"
-              value={segment.outerDiameterIn ?? ""}
+      {props.segments.map((segment, index) => {
+        const openHole = segment.kind === "open-hole";
+        const update = (changes: Partial<MixedSegment>) =>
+          props.onChange(props.segments.map((entry, entryIndex) =>
+            entryIndex === index ? { ...entry, ...changes } : entry,
+          ));
+
+        return (
+          <div className="segment-row" key={`${props.label}-${index}`}>
+            <SelectField
+              label="Segment type"
+              value={segment.kind ?? "pipe"}
+              options={[
+                { value: "pipe", label: props.showOuterDiameter ? "Tubing" : "Casing" },
+                { value: "open-hole", label: "Open hole" },
+              ]}
               onChange={(value) =>
-                props.onChange(
-                  props.segments.map((entry, entryIndex) =>
-                    entryIndex === index ? { ...entry, outerDiameterIn: value } : entry,
-                  ),
-                )
+                update(value === "open-hole"
+                  ? { kind: "open-hole", openHoleEfficiencyPercent: segment.openHoleEfficiencyPercent ?? 100 }
+                  : { kind: "pipe" })
               }
             />
-          )}
-          <button
-            type="button"
-            className="danger-button"
-            onClick={() => props.onChange(props.segments.filter((_, entryIndex) => entryIndex !== index))}
-          >
-            Remove
-          </button>
-        </div>
-      ))}
+            <DecimalField
+              label="Length ft"
+              value={segment.lengthFt}
+              onChange={(value) => update({ lengthFt: value })}
+            />
+            {openHole && (
+              <DecimalField
+                key="hole-size"
+                label="Hole size (in)"
+                value={segment.holeDiameterIn ?? ""}
+                onChange={(value) => update({ holeDiameterIn: value })}
+              />
+            )}
+            {(!openHole || props.showOuterDiameter) && (
+              <DecimalField
+                key="pipe-id"
+                label="Inner diameter in"
+                value={segment.innerDiameterIn}
+                onChange={(value) => update({ innerDiameterIn: value })}
+              />
+            )}
+            {openHole && (
+              <SelectField
+                label="Open-hole efficiency"
+                value={String(segment.openHoleEfficiencyPercent ?? 100)}
+                options={openHoleEfficiencyOptions}
+                onChange={(value) => update({ openHoleEfficiencyPercent: Number(value) })}
+              />
+            )}
+            {props.showOuterDiameter && (
+              <DecimalField
+                label="Outer diameter in"
+                value={segment.outerDiameterIn ?? ""}
+                onChange={(value) => update({ outerDiameterIn: value })}
+              />
+            )}
+            <button
+              type="button"
+              className="danger-button"
+              onClick={() => props.onChange(props.segments.filter((_, entryIndex) => entryIndex !== index))}
+            >
+              Remove
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }
